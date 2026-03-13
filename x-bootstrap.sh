@@ -29,17 +29,58 @@ echo "Creating secrets from files in secrets..."
 mkdir -p secrets
 
 if [ ! -f secrets/rmq-rmqadmin-password ]; then
-    echo "admin" > secrets/rmq-rmqadmin-password
-    echo "Created default rabbitmq_rmqadmin_password"
+    # Create a random 12-character alphanumeric password
+    LC_ALL=C tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 12 > secrets/rmq-rmqadmin-password
+    echo "Created default rabbitmq_rmqadmin_password with random string"
 fi
 
-# Create dummy certificates if they don't exist (RabbitMQ will need real ones for production)
-for f in ca_certificate.pem server_certificate.pem server_key.pem; do
-    if [ ! -f "secrets/$f" ]; then
-        echo "dummy content for $f" > "secrets/$f"
-        echo "Created default $f"
-    fi
-done
+# 3.1. Create CA if it doesn't exist
+if [ ! -f secrets/ca_certificate.pem ] || [ ! -f secrets/ca_key.pem ]; then
+    echo "CA certificate or key missing. Generating a new CA..."
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout secrets/ca_key.pem \
+      -out secrets/ca_certificate.pem -days 3650 \
+      -subj "/CN=RabbitMQ-CA"
+    echo "Created CA certificate and key."
+else
+    echo "CA certificate and key already exist."
+fi
+
+# 3.2. Create Server Certificate and Key if they don't exist
+if [ ! -f secrets/server_certificate.pem ] || [ ! -f secrets/server_key.pem ]; then
+    echo "Server certificate or key missing. Generating for localhost..."
+    
+    # Create a config file for SAN (Subject Alternative Name)
+    cat > secrets/openssl-server.conf <<EOF
+[req]
+distinguished_name = req_distinguished_name
+req_extensions = v3_req
+prompt = no
+[req_distinguished_name]
+CN = localhost
+[v3_req]
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+subjectAltName = @alt_names
+[alt_names]
+DNS.1 = localhost
+IP.1 = 127.0.0.1
+EOF
+
+    # Generate Server Key and CSR
+    openssl req -new -newkey rsa:2048 -nodes -keyout secrets/server_key.pem \
+      -out secrets/server_csr.pem -config secrets/openssl-server.conf
+
+    # Sign Server Certificate with CA
+    openssl x509 -req -in secrets/server_csr.pem -CA secrets/ca_certificate.pem \
+      -CAkey secrets/ca_key.pem -CAcreateserial -out secrets/server_certificate.pem \
+      -days 365 -extensions v3_req -extfile secrets/openssl-server.conf
+
+    # Cleanup temporary CSR and config
+    rm secrets/server_csr.pem secrets/openssl-server.conf
+    echo "Created server certificate and key for localhost."
+else
+    echo "Server certificate and key already exist."
+fi
 
 # Use docker stack deploy to create secrets without starting a service
 # Actually, it's better to just create them if they don't exist
