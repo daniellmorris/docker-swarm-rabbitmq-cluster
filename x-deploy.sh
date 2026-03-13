@@ -35,8 +35,8 @@ if ! docker image ls | grep -q "rabbitmq-cluster"; then
 fi
 
 # 5. Deploy the stack
-echo "Running: docker stack deploy -c docker-compose.yml rmq"
-docker stack deploy -c docker-compose.yml rmq
+echo "Running: docker stack deploy -c rabbitmq-cluster-stack.yml rmq"
+docker stack deploy -c rabbitmq-cluster-stack.yml rmq
 
 echo "Deployment command issued successfully!"
 echo "You can check the status with: docker service ls"

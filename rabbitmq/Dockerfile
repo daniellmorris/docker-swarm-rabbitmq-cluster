@@ -1,5 +1,5 @@
 # Declare arguments we're expecting passed into Dockerfile
-# via Context from docker-compose.yml or docker build.
+# via Context from rabbitmq-cluster-stack.yml or docker build.
 ARG RMQ_VERSION_TAG=4.1-management
 
 # Start with RabbitMQ image and desired version...

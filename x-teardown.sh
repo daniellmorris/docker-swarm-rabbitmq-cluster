@@ -22,7 +22,7 @@ else
 fi
 
 # 2. Remove Docker secrets
-# List of secrets defined in x-bootstrap.sh and docker-compose.yml
+# List of secrets defined in x-bootstrap.sh and rabbitmq-cluster-stack.yml
 SECRETS=("rabbitmq_rmqadmin_password" "ca_certificate.pem" "server_certificate.pem" "server_key.pem")
 
 echo "Removing Docker secrets..."
