@@ -1,1 +1,4 @@
+# Exclude secrets
 /secrets/
+# Always include a .gitkeep file
+!.gitkeep
