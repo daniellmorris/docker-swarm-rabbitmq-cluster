@@ -18,20 +18,19 @@ x-config:
 
 # The following are templates to reduce repetition later on (This is a specification used by docker compose yaml files and supported within docker swarm)
 # How does templating work?
-# use ampersand (&) with a name like &base to label a particular field
-# use star (*) with a name attached like *base to reference a particular field
-# use <<: *base to all fields from the &base anchor into the current field map.
+# use ampersand (&) with a name like &rabbitmq_cluster_base to label a particular field
+# use star (*) with a name attached like *rabbitmq_cluster_base to reference a particular field
+# use <<: *rabbitmq_cluster_base to all fields from the &rabbitmq_cluster_base anchor into the current field map.
 #   when using <<: you can override fields but keep in mind nested fields are overridden instead of extended
 #   When using arrays there is no way to extend using this syntax, you will just have to override everything
 x-template:
-  base: &base
-    # &base creates an anchor that we can use to extend this piece into another common service in the same file
+  rabbitmq_cluster_base: &rabbitmq_cluster_base
+    # &rabbitmq_cluster_base creates an anchor that we can use to extend this piece into another common service in the same file
     # platform: "linux/amd64" # Not supported in swarm
+    image: *image_message_bus
     networks:
       rmq-net:
     # restart: "unless-stopped" # Not supported in swarm
-#    extra_hosts:
-#      adxpbaiepdm.eastus.kusto.windows.net: 10.102.20.9
     logging:
       driver: json-file
       options:
@@ -41,6 +40,39 @@ x-template:
         tag: *LOG_TAGS
     labels:
       stackId: *STACK_ID
+    environment:
+      PROVISIONING_CONTAINER_PATH: /tmp/provisioning
+    configs:
+      - source: enabled_plugins.erl
+        target: /etc/rabbitmq/enabled_plugins
+      - source: rabbitmq.conf
+        target: /etc/rabbitmq/rabbitmq.conf
+      - source: ansible-config
+        target: /tmp/provisioning/ansible-config-at-up.yml
+      - source: ansible-inventory
+        target: /tmp/provisioning/inventory
+    secrets:
+      - source: rabbitmq_rmqadmin_password
+        target: /tmp/secrets/rmqadmin-password
+      - source: rabbitmq_erlang_cookie
+        target: /tmp/secrets/rabbitmq_erlang_cookie
+      - source: ca_certificate.pem
+        target: /tmp/secrets/ca_certificate.pem
+      - source: server_certificate.pem
+        target: /tmp/secrets/server_certificate.pem
+      - source: server_key.pem
+        target: /tmp/secrets/server_key.pem
+    deploy:
+      mode: replicated
+      replicas: 1
+      update_config:
+        parallelism: 1
+        order: stop-first
+        failure_action: continue
+        monitor: 30s
+      restart_policy:
+        condition: any
+        delay: 1m
 
 # For this stack, we only need one network.
 # It is created by docker-compose via infrastructure.yml in x-bootstrap.sh
@@ -54,63 +86,46 @@ networks:
         - subnet: 10.20.0.0/16
 
 services:
-  # RabbitMQ Service
-  message-broker:
-    <<: *base
-    image: *image_message_bus
-    networks:
-      rmq-net:
-    # env_file:
-    #   - .env
-    environment:
-      PROVISIONING_CONTAINER_PATH: /tmp/provisioning
-    build:
-      context: ./rabbitmq/
-      # dockerfile: ./rabbitmq/rabbitmq.Dockerfile
-      args:
-        RMQ_VERSION_TAG: 4.1-management
+  # RabbitMQ Service Node 1
+  rmq-node1:
+    <<: *rabbitmq_cluster_base
+    hostname: rmq-node1
     ports:
       - "5671:5671" # AMQPS (AMQP over TLS)
       - "15671:15671" # Management TLS
     volumes:
       - type: volume
-        source: rmq-data
+        source: rmq-node1-volume
         target: /var/lib/rabbitmq
-    configs:
-      - source: enabled_plugins.erl
-        target: /etc/rabbitmq/enabled_plugins
-      - source: rabbitmq.conf
-        target: /etc/rabbitmq/rabbitmq.conf
-      - source: ansible-config
-        target: /tmp/provisioning/ansible-config-at-up.yml
-      - source: ansible-inventory
-        target: /tmp/provisioning/inventory
-    secrets:
-      - source: rabbitmq_rmqadmin_password
-        target: /tmp/secrets/rmqadmin-password
-      - source: ca_certificate.pem
-        target: /tmp/secrets/ca_certificate.pem
-      - source: server_certificate.pem
-        target: /tmp/secrets/server_certificate.pem
-      - source: server_key.pem
-        target: /tmp/secrets/server_key.pem
-    deploy:
-      mode: replicated
-      replicas: 1 # We are sticking to a single rabbitmq to avoid the complexity of replication
-      # placement:
-      #   constraints:
-      #     - node.labels.type==rabbitmq
-      update_config:
-        parallelism: 1
-        order: stop-first
-        failure_action: continue
-        monitor: 30s
-      restart_policy:
-        condition: any
-        delay: 1m
-      resources:
-        limits: {}
-        reservations: {}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # RabbitMQ Service Node 2
+  rmq-node2:
+    <<: *rabbitmq_cluster_base
+    hostname: rmq-node2
+    ports:
+      - "5672:5671" # AMQPS (AMQP over TLS)
+      - "15672:15671" # Management TLS
+    volumes:
+      - type: volume
+        source: rmq-node2-volume
+        target: /var/lib/rabbitmq
+
+  # RabbitMQ Service Node 3
+  rmq-node3:
+    <<: *rabbitmq_cluster_base
+    hostname: rmq-node3
+    ports:
+      - "5673:5671" # AMQPS (AMQP over TLS)
+      - "15673:15671" # Management TLS
+    volumes:
+      - type: volume
+        source: rmq-node3-volume
+        target: /var/lib/rabbitmq
 
 configs:
   enabled_plugins.erl: # Rabbitmq only
@@ -125,6 +140,8 @@ configs:
 secrets:
   rabbitmq_rmqadmin_password:
     external: true
+  rabbitmq_erlang_cookie:
+    external: true
   ca_certificate.pem:
     external: true
   server_certificate.pem:
@@ -133,4 +150,6 @@ secrets:
     external: true
 
 volumes:
-  rmq-data:
+  rmq-node1-volume:
+  rmq-node2-volume:
+  rmq-node3-volume:

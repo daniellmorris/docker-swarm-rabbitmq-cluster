@@ -1,4 +1,23 @@
 #!/bin/bash
+#
+# x-bootstrap.sh
+#
+# Description:
+#   Initializes the Docker Swarm environment for the RabbitMQ cluster.
+#   Performs the following actions:
+#   1. Checks for Docker and initializes Swarm if not active.
+#   2. Generates necessary secrets (Erlang cookie, admin password).
+#   3. Generates a self-signed CA and server certificates for TLS.
+#   4. Creates Docker secrets from the generated files.
+#   5. Builds the custom RabbitMQ Docker image.
+#
+# Usage:
+#   ./x-bootstrap.sh
+#
+# Author: eric@issfl.com
+# Date: 2026-03-13
+# License: MIT
+#
 
 # Exit on error
 set -e
@@ -27,6 +46,12 @@ echo "Creating secrets from files in secrets..."
 # Ensure secrets directory exists and has some default files if they don't exist
 # This is mainly for demonstration/safety so the script doesn't fail on missing files
 mkdir -p secrets
+
+if [ ! -f secrets/rmq-erlang-cookie ]; then
+    # Create a random 32-character alphanumeric cookie
+    LC_ALL=C tr -dc 'a-zA-Z0-9' < /dev/urandom | head -c 32 > secrets/rmq-erlang-cookie
+    echo "Created default rmq-erlang-cookie with random string"
+fi
 
 if [ ! -f secrets/rmq-rmqadmin-password ]; then
     # Create a random 12-character alphanumeric password
@@ -99,6 +124,7 @@ create_secret() {
 }
 
 create_secret "rabbitmq_rmqadmin_password" "secrets/rmq-rmqadmin-password"
+create_secret "rabbitmq_erlang_cookie" "secrets/rmq-erlang-cookie"
 create_secret "ca_certificate.pem" "secrets/ca_certificate.pem"
 create_secret "server_certificate.pem" "secrets/server_certificate.pem"
 create_secret "server_key.pem" "secrets/server_key.pem"

@@ -1,4 +1,21 @@
 #!/bin/bash
+#
+# x-deploy.sh
+#
+# Description:
+#   Deploys the RabbitMQ cluster to the Docker Swarm.
+#   Performs the following actions:
+#   1. Verifies that Docker and Swarm are active.
+#   2. Checks if necessary secrets and the custom image exist.
+#   3. Deploys the stack defined in rabbitmq-cluster-stack.yml.
+#
+# Usage:
+#   ./x-deploy.sh
+#
+# Author: eric@issfl.com
+# Date: 2026-03-13
+# License: MIT
+#
 
 # Exit on error
 set -e
@@ -20,7 +37,7 @@ if [ "$SWARM_STATUS" != "active" ]; then
 fi
 
 # 3. Check if secrets exist
-SECRETS=("rabbitmq_rmqadmin_password" "ca_certificate.pem" "server_certificate.pem" "server_key.pem")
+SECRETS=("rabbitmq_rmqadmin_password" "rabbitmq_erlang_cookie" "ca_certificate.pem" "server_certificate.pem" "server_key.pem")
 for secret in "${SECRETS[@]}"; do
     if ! docker secret ls | grep -q "$secret"; then
         echo "Error: Secret $secret not found. Please run ./x-bootstrap.sh first."
