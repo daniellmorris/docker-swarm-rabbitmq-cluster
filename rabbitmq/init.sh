@@ -6,58 +6,88 @@
 #   Custom entrypoint script for the RabbitMQ cluster container.
 #   Performs the following actions:
 #   1. Sets up the Erlang cookie from the Docker secret.
-#   2. Waits for the RabbitMQ server to be ready.
+#   2. Sets up Erlang networking resolution via erl_inetrc to ensure binding to overlay IP.
 #   3. Triggers Ansible provisioning on 'rmq-node1' for automated configuration.
 #   4. Starts the RabbitMQ server.
-#
-# Usage:
-#   This script is typically used as the container entrypoint in Docker.
 #
 # Author: eric@issfl.com
 # Date: 2026-03-13
 # License: MIT
 #
 
+# --- 1. Environment Setup ---
+
+# Get current hostname (short name)
+HOSTNAME_SHORT=$(hostname -s)
+# Default node name to short name for simpler Swarm resolution
+export RABBITMQ_NODENAME="rabbit@${HOSTNAME_SHORT}"
+
+# Erlang resolution configuration
+ERL_INETRC_PATH="/var/lib/rabbitmq/erl_inetrc"
+export ERL_INETRC="$ERL_INETRC_PATH"
+
+# Get current container IP for the overlay network
+# This is critical to force Erlang distribution to bind to the reachable IP
+# instead of 127.0.0.1 which is often mapped to the hostname in /etc/hosts.
+IP_ADDR=$(hostname -i | awk '{print $1}')
+IP_COMMA=$(echo "$IP_ADDR" | tr '.' ',')
+
+echo "Creating Erlang resolver configuration at $ERL_INETRC_PATH..."
+cat <<EOF > "$ERL_INETRC_PATH"
+{host, {127,0,0,1}, ["localhost"]}.
+{host, {$IP_COMMA}, ["$HOSTNAME_SHORT"]}.
+{lookup, [file, dns]}.
+EOF
+
+# Ensure the file is readable by the rabbitmq user if we are root
+if [ "$(id -u)" = "0" ]; then
+    chown rabbitmq:rabbitmq "$ERL_INETRC_PATH"
+fi
+
+# --- 2. Provisioning Logic ---
+
 run_ansible() {
+  echo "Starting Ansible provisioning on node 1..."
   ansible-playbook ${PROVISIONING_CONTAINER_PATH}/ansible-config-at-up.yml  \
     -i ${PROVISIONING_CONTAINER_PATH}/inventory
-  # Get status for the Ansible command
-  ansible_result=$?
-  # Fail the container if provisioning fails
-  if [ $ansible_result -ne 0 ]; then
+  
+  if [ $? -ne 0 ]; then
     echo "Ansible Provisioning Failed!!"
-    kill -9 `cat $RABBITMQ_PID_FILE`
+    [ -f "$RABBITMQ_PID_FILE" ] && kill -SIGTERM $(cat "$RABBITMQ_PID_FILE")
   else
-    # All done, output a help string.
     echo "*** Log in the Management UI at https://localhost:15671 ***"
   fi
 }
 
-# Fire off some initial setup in a shell in the bkg so that
-# RMQ server continues to start up
-( \
-  # The work we're doing requires RMQ to be ready, so we wait.
-  # We use a long timeout to ensure RMQ has time to start and sync Mnesia
-  rabbitmqctl wait --timeout 300 $RABBITMQ_PID_FILE ; \
+# Background subshell inherits the exported environment variables
+(
+  echo "Waiting for RabbitMQ node '$RABBITMQ_NODENAME' to be ready (PID file: $RABBITMQ_PID_FILE)..."
+  rabbitmqctl wait --timeout 300 "$RABBITMQ_PID_FILE"
   
-  # Only run provisioning on node 1 to avoid race conditions in the cluster
-  if [ "$HOSTNAME" = "rmq-node1" ]; then
-    run_ansible ; \
-  else
-    echo "Skipping Ansible provisioning on $HOSTNAME (only runs on rmq-node1)"
-    echo "*** Log in the Management UI at https://localhost:15671 ***"
-  fi
+  case "$HOSTNAME_SHORT" in
+    rmq-node1)
+        run_ansible
+        ;;
+    *)
+        echo "Skipping Ansible provisioning on $HOSTNAME_SHORT (only runs on rmq-node1)"
+        echo "*** Log in the Management UI at https://localhost:15671 ***"
+        ;;
+  esac
 ) &
 
-# $@ is used to pass arguments to the rabbitmq-server command.
-# For example if you use it like this: docker run -d rabbitmq arg1 arg2,
-# it will be as you run in the container rabbitmq-server arg1 arg2
+# --- 3. Cookie and Permissions ---
 
-# Ensure Erlang cookie is set from the secret
 if [ -f /tmp/secrets/rabbitmq_erlang_cookie ]; then
+    echo "Applying Erlang cookie from secrets..."
     cp /tmp/secrets/rabbitmq_erlang_cookie /var/lib/rabbitmq/.erlang.cookie
     chmod 600 /var/lib/rabbitmq/.erlang.cookie
-    chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+    if [ "$(id -u)" = "0" ]; then
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+    fi
 fi
 
-rabbitmq-server "$@"
+# --- 4. Start Server ---
+
+echo "Current node IP: $IP_ADDR"
+echo "Starting RabbitMQ Server as node $RABBITMQ_NODENAME..."
+exec rabbitmq-server "$@"

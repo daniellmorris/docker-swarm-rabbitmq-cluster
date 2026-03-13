@@ -53,8 +53,8 @@ fi
 
 # 5. Deploy the stack
 echo "Running: docker stack deploy -c rabbitmq-cluster-stack.yml rmq"
-docker stack deploy -c rabbitmq-cluster-stack.yml rmq
+docker stack deploy -c rabbitmq-cluster-stack.yml rmq --detach=false
 
 echo "Deployment command issued successfully!"
 echo "You can check the status with: docker service ls"
-echo "Or check logs with: docker service logs -f rmq_message-broker"
+echo "Or check logs with: docker service logs -f rmq_rmq-node1"

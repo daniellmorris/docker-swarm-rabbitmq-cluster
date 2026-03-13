@@ -30,6 +30,14 @@ x-template:
     image: *image_message_bus
     networks:
       rmq-net:
+        aliases:
+          - rmq-cluster
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
     # restart: "unless-stopped" # Not supported in swarm
     logging:
       driver: json-file
@@ -42,6 +50,8 @@ x-template:
       stackId: *STACK_ID
     environment:
       PROVISIONING_CONTAINER_PATH: /tmp/provisioning
+      # Enable a more robust Erlang distribution for Docker with fixed ports
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-kernel inet_dist_listen_min 25672 -kernel inet_dist_listen_max 25672"
     configs:
       - source: enabled_plugins.erl
         target: /etc/rabbitmq/enabled_plugins
@@ -65,11 +75,12 @@ x-template:
     deploy:
       mode: replicated
       replicas: 1
+      endpoint_mode: dnsrr
       update_config:
         parallelism: 1
         order: stop-first
         failure_action: continue
-        monitor: 30s
+        monitor: 5s
       restart_policy:
         condition: any
         delay: 1m
@@ -91,25 +102,32 @@ services:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node1
     ports:
-      - "5671:5671" # AMQPS (AMQP over TLS)
-      - "15671:15671" # Management TLS
+      - target: 5671
+        published: 5671
+        protocol: tcp
+        mode: host
+      - target: 15671
+        published: 15671
+        protocol: tcp
+        mode: host
     volumes:
       - type: volume
         source: rmq-node1-volume
         target: /var/lib/rabbitmq
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
 
   # RabbitMQ Service Node 2
   rmq-node2:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node2
     ports:
-      - "5672:5671" # AMQPS (AMQP over TLS)
-      - "15672:15671" # Management TLS
+      - target: 5671
+        published: 5672
+        protocol: tcp
+        mode: host
+      - target: 15671
+        published: 15672
+        protocol: tcp
+        mode: host
     volumes:
       - type: volume
         source: rmq-node2-volume
@@ -120,8 +138,14 @@ services:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node3
     ports:
-      - "5673:5671" # AMQPS (AMQP over TLS)
-      - "15673:15671" # Management TLS
+      - target: 5671
+        published: 5673
+        protocol: tcp
+        mode: host
+      - target: 15671
+        published: 15673
+        protocol: tcp
+        mode: host
     volumes:
       - type: volume
         source: rmq-node3-volume
