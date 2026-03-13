@@ -1,5 +1,19 @@
 # Docker Swarm RabbitMQ Cluster
 
+This repository provides a complete, production-inspired RabbitMQ 4.x cluster deployment for Docker Swarm. It automates the complex aspects of cluster formation, secure TLS communication, and post-initialization configuration using Ansible. By leveraging Docker secrets and persistent volumes, it ensures a robust and deterministic environment suitable for both local development and as a baseline for enterprise-grade message queuing infrastructure.
+
+### SUMMARY
+
+| Feature | Description |
+| :--- | :--- |
+| **Nodes** | 3-node cluster with stable hostnames (`rmq-node1`, `rmq-node2`, `rmq-node3`) |
+| **Orchestration** | **Docker Swarm** with overlay networking and secrets management |
+| **Discovery** | `classic_config` strategy for automatic peer discovery |
+| **Provisioning** | **Ansible**-driven setup for users, permissions, and feature flags |
+| **Security** | Pre-configured **TLS/SSL** for AMQPS (5671) and Management (15671) |
+| **Storage** | Individual persistent volumes for each node to ensure data durability |
+| **Observability** | Enabled Management UI metrics for historical graphs and rate statistics |
+
 This project provides a 3-node RabbitMQ cluster running in Docker Swarm for local testing and experimentation.
 
 ## Purpose
