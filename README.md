@@ -65,6 +65,28 @@ The solution combines several tools and techniques:
 - **Custom `init.sh`**: A wrapper around the standard RabbitMQ entrypoint that handles the shared Erlang cookie placement and triggers the provisioning process.
 - **TLS/SSL**: Self-signed certificates are generated during the bootstrap phase to demonstrate secure-by-default configuration.
 
+## Networking & Troubleshooting Nuances
+
+Deploying RabbitMQ 4.x on Erlang 27+ within Docker Swarm introduces several networking challenges that this repository addresses:
+
+### 1. Erlang Distribution & Overlay IP Binding
+By default, Erlang often tries to resolve its own hostname to `127.0.0.1` (due to standard `/etc/hosts` entries in containers). In a cluster, this prevents other nodes from reaching it.
+- **Solution**: The `init.sh` script dynamically generates an `erl_inetrc` file. This configuration forces Erlang to bypass the standard OS resolver and maps the container's short hostname (e.g., `rmq-node1`) directly to its **actual overlay network IP**.
+- **Impact**: This ensures that when RabbitMQ starts, the Erlang distribution protocol binds to a network interface that is reachable by other nodes in the Swarm overlay.
+
+### 2. Docker Swarm `dnsrr` (DNS Round Robin)
+We use `endpoint_mode: dnsrr` for all RabbitMQ services.
+- **Why**: The default Swarm `vip` (Virtual IP) mode uses an internal load balancer that can interfere with Erlang's direct node-to-node communication. `dnsrr` ensures that when a node looks up another node's hostname, it gets the **actual IP** of the container.
+- **Side Effect**: Because `dnsrr` bypasses the Swarm Routing Mesh, ports cannot be published using the default `ingress` mode. This is why all ports in `rabbitmq-cluster-stack.yml` use `mode: host`.
+
+### 3. Healthcheck & Cluster Formation
+RabbitMQ 4.x's startup is resource-intensive, especially during the peer discovery and clustering phase.
+- **Optimization**: We use `rabbitmq-diagnostics -q ping` as a lightweight healthcheck.
+- **Start Period**: A `start_period: 120s` is configured to give nodes ample time to form the cluster before Docker begins monitoring their health. This prevents "restart loops" where a node is killed by the healthcheck while it is still busy initializing its database or joining the cluster.
+
+### 4. Permissions for Generated Configs
+Since `init.sh` runs as root but RabbitMQ runs as the `rabbitmq` user, we carefully manage permissions for dynamically generated files like `erl_inetrc` and `.erlang.cookie`. These are stored in `/var/lib/rabbitmq` to ensure they are accessible throughout the container's lifecycle.
+
 ## Management UI Metrics
 
 In RabbitMQ 4.x, the internal collection of metrics for the Management UI graphs is deprecated. In this stack, we have **explicitly enabled** this deprecated feature to preserve the historical graphs and rate statistics for easier development and testing.
