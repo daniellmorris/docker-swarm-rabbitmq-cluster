@@ -1,0 +1,136 @@
+# NOTE: Configuration for this file is primarily done in 4 places
+# 1. Under x-config to update image version, service replicas, log patterns
+# 1. secrets directory to update secrets used by this service. These secrets are set in the stack using ansible.
+
+# This is the main image version and replica configuration for our stack
+# It includes log tag configuration
+# use ampersand (&) with a name like &base to label a particular field
+# use star (*) with a name attached like *base to reference a particular field
+x-config:
+  # Change the following to change the image version number
+  images:
+    message-bus: &image_message_bus rabbitmq-cluster:latest
+  # Change the following to change replicas
+  replicas:
+  generic:
+    STACK_ID: &STACK_ID DOCKER-SWARM-RMQ-CLUSTER
+    LOG_TAGS: &LOG_TAGS '{ "imageName": "{{.ImageName}}", "containerName": "{{.Name}}", "containerId": "{{.ID}}" }'
+
+# The following are templates to reduce repetition later on (This is a specification used by docker compose yaml files and supported within docker swarm)
+# How does templating work?
+# use ampersand (&) with a name like &base to label a particular field
+# use star (*) with a name attached like *base to reference a particular field
+# use <<: *base to all fields from the &base anchor into the current field map.
+#   when using <<: you can override fields but keep in mind nested fields are overridden instead of extended
+#   When using arrays there is no way to extend using this syntax, you will just have to override everything
+x-template:
+  base: &base
+    # &base creates an anchor that we can use to extend this piece into another common service in the same file
+    # platform: "linux/amd64" # Not supported in swarm
+    networks:
+      rmq-net:
+    # restart: "unless-stopped" # Not supported in swarm
+#    extra_hosts:
+#      adxpbaiepdm.eastus.kusto.windows.net: 10.102.20.9
+    logging:
+      driver: json-file
+      options:
+        max-size: "512m"
+        max-file: "3"
+        labels: "serviceName,stackId"
+        tag: *LOG_TAGS
+    labels:
+      stackId: *STACK_ID
+
+# For this stack, we only need one network.
+# It is created by docker-compose via infrastructure.yml in x-bootstrap.sh
+networks:
+  rmq-net:
+    driver: overlay
+    attachable: true
+    ipam:
+      driver: default
+      config:
+        - subnet: 10.20.0.0/16
+
+services:
+  # RabbitMQ Service
+  message-broker:
+    <<: *base
+    image: *image_message_bus
+    networks:
+      rmq-net:
+    # env_file:
+    #   - .env
+    environment:
+      PROVISIONING_CONTAINER_PATH: /tmp/provisioning
+    build:
+      context: ./rabbitmq/
+      # dockerfile: ./rabbitmq/rabbitmq.Dockerfile
+      args:
+        RMQ_VERSION_TAG: 4.1-management
+    ports:
+      - "5671:5671" # AMQPS (AMQP over TLS)
+      - "15671:15671" # Management TLS
+    volumes:
+      - type: volume
+        source: rmq-data
+        target: /var/lib/rabbitmq
+    configs:
+      - source: enabled_plugins.erl
+        target: /etc/rabbitmq/enabled_plugins
+      - source: rabbitmq.conf
+        target: /etc/rabbitmq/rabbitmq.conf
+      - source: ansible-config
+        target: /tmp/provisioning/ansible-config-at-up.yml
+      - source: ansible-inventory
+        target: /tmp/provisioning/inventory
+    secrets:
+      - source: rabbitmq_rmqadmin_password
+        target: /tmp/secrets/rmqadmin-password
+      - source: ca_certificate.pem
+        target: /tmp/secrets/ca_certificate.pem
+      - source: server_certificate.pem
+        target: /tmp/secrets/server_certificate.pem
+      - source: server_key.pem
+        target: /tmp/secrets/server_key.pem
+    deploy:
+      mode: replicated
+      replicas: 1 # We are sticking to a single rabbitmq to avoid the complexity of replication
+      # placement:
+      #   constraints:
+      #     - node.labels.type==rabbitmq
+      update_config:
+        parallelism: 1
+        order: stop-first
+        failure_action: continue
+        monitor: 30s
+      restart_policy:
+        condition: any
+        delay: 1m
+      resources:
+        limits: {}
+        reservations: {}
+
+configs:
+  enabled_plugins.erl: # Rabbitmq only
+    file: ./rabbitmq/config/enabled_plugins.erl
+  rabbitmq.conf: # Rabbitmq only
+    file: ./rabbitmq/config/rabbitmq.conf
+  ansible-config: # Rabbitmq only
+    file: ./rabbitmq/provisioning/ansible-config-at-up.yml
+  ansible-inventory: # Rabbitmq only
+    file: ./rabbitmq/provisioning/inventory
+
+secrets:
+  rabbitmq_rmqadmin_password:
+    external: true
+  ca_certificate.pem:
+    external: true
+  server_certificate.pem:
+    external: true
+  server_key.pem:
+    external: true
+
+volumes:
+  rmq-data:
