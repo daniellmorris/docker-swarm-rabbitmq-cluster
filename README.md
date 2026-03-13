@@ -154,25 +154,85 @@ The cluster relies on a set of secrets stored in the `./secrets` directory. Thes
 
 ## Deploying to a Production Docker Swarm
 
-To move this from a local development environment to a multi-node physical Docker Swarm cluster, the following changes are typically required:
+To move this from a local development environment to a multi-node physical Docker Swarm cluster, you need to prepare your infrastructure and then initialize the Swarm. Below are two common scenarios:
 
-### 1. Networking
-While this stack uses an `overlay` network, in a multi-node setup, you must ensure your firewall allows traffic between nodes on the ports mentioned above (especially 4369 and 25672).
+### Option A: Cloud Instances (AWS EC2)
 
-### 2. Service Constraints
-Use placement constraints in the `deploy` section of the YAML to ensure RabbitMQ nodes are distributed across different physical hosts:
-```yaml
-deploy:
-  placement:
-    constraints:
-      - node.hostname == host-01
-```
+To set up a 3-node cluster on AWS, follow these steps:
 
-### 3. Persistent Storage
-Local volumes (as used here) are tied to a specific physical node. In a production Swarm, you should use:
-- **Cloud-native volumes**: (e.g., AWS EBS, Azure Disk) via a CSI driver.
-- **Network Storage**: (e.g., NFS, Ceph) if high availability of the storage layer itself is required.
-- **Node Labels**: Pin services to specific nodes using labels (`node.labels.rmq-node == 1`) so they always find their local data upon restart.
+1. **Launch 3 EC2 Instances**: Use a standard Linux AMI (e.g., Ubuntu 22.04 or Amazon Linux 2023) of at least `t3.medium` size (RabbitMQ 4.x benefits from more than 1 vCPU).
+2. **Assign Private Hostnames**: Configure each instance with a unique, persistent private hostname (e.g., `rmq-node1`, `rmq-node2`, `rmq-node3`). In AWS, this is typically done via the "Hostname" setting in the EC2 console or by editing `/etc/hostname` and `/etc/hosts`.
+    - **Crucial**: Each node must be able to resolve the others by these hostnames (e.g., `ping rmq-node2` from `rmq-node1` should work). Using a Route 53 Private Hosted Zone is the most robust way to manage this in a VPC.
+3. **Security Group Configuration**: Create a Security Group and assign it to all three instances. It must allow:
+    - **SSH (22)**: From your IP. (Or whatever other access method meets your security needs.)
+    - **Docker Swarm (2377/TCP, 7946/TCP+UDP, 4789/UDP)**: For swarm management and overlay networking.
+    - **RabbitMQ Inter-node (4369, 25672)**: From the same Security Group (ingress).
+    - **RabbitMQ Client (5671, 15671)**: From your application layer or your IP for the UI.
 
-### 4. Image Registry
-Instead of building locally (`rabbitmq-cluster:latest`), you should build and push the image to a private Docker registry (e.g., Docker Hub, AWS ECR) so all Swarm nodes can pull it.
+### Option B: Physical Servers (Bare Metal)
+
+For 3 physical servers on a local network, follow these steps:
+
+1. **Operating System**: Install a stable Linux distribution (e.g., Debian 12, Ubuntu 22.04 LTS, or RHEL 9). Ensure all servers are on the same local subnet.
+2. **Static IPs and Hostnames**:
+    - Assign static IP addresses to each server (e.g., `192.168.1.10`, `192.168.1.11`, `192.168.1.12`).
+    - Set the hostname on each server using `hostnamectl set-hostname rmq-node<n>`.
+    - **Crucial**: Edit `/etc/hosts` on **all three** servers so they can resolve each other:
+      ```text
+      192.168.1.10 rmq-node1
+      192.168.1.11 rmq-node2
+      192.168.1.12 rmq-node3
+      ```
+3. **Firewall Configuration**: If using `ufw` (Ubuntu/Debian) or `firewalld` (RHEL/CentOS), you must open the required ports:
+   - **Docker Swarm**: `2377/tcp`, `7946/tcp`, `7946/udp`, `4789/udp`.
+   - **RabbitMQ**: `4369/tcp` (EPMD), `25672/tcp` (Inter-node), `5671/tcp` (AMQPS), `15671/tcp` (Management).
+   - *Example (UFW):* `ufw allow 2377/tcp && ufw allow 7946/tcp && ufw allow 7946/udp && ufw allow 4789/udp`
+
+### Common Setup Steps (AWS or Physical)
+
+Once your infrastructure (Cloud or Physical) is prepared:
+
+#### 1. Initializing the Swarm
+
+Once the instances are running and can ping each other by hostname:
+
+1. **Install Docker**: Install Docker on all 3 nodes.
+2. **Initialize Swarm (Node 1)**:
+   ```bash
+   # On rmq-node1
+   docker swarm init --advertise-addr <PRIVATE_IP_OF_NODE1>
+   ```
+3. **Join Swarm (Nodes 2 & 3)**:
+   Copy the `join` command provided by node 1 and run it on nodes 2 and 3.
+   ```bash
+   # On rmq-node2 and rmq-node3
+   docker swarm join --token <SWARM_TOKEN> <PRIVATE_IP_OF_NODE1>:2377
+   ```
+4. **Label Nodes**: Label each node so the stack knows where to place each specific service:
+   ```bash
+   # On rmq-node1
+   docker node update --label-add rmq-node=1 rmq-node1
+   docker node update --label-add rmq-node=2 rmq-node2
+   docker node update --label-add rmq-node=3 rmq-node3
+   ```
+
+### 2. Deploying the Stack
+
+1. **Transfer Files**: Copy the project files (including your generated `secrets/`) to `rmq-node1`.
+2. **Build and Push Image**: Build the image on node 1 and push it to a private registry (like Docker Hub or AWS ECR) so all nodes can pull it. Update the image name in `rabbitmq-cluster-stack.yml`.
+3. **Configure Storage**: Ensure the volume definitions in `rabbitmq-cluster-stack.yml` are compatible with your production storage strategy (e.g., using EBS volumes or persistent local paths).
+4. **Deploy**:
+   ```bash
+   docker stack deploy -c rabbitmq-cluster-stack.yml rmq
+   ```
+
+### 3. Networking and Connectivity
+
+#### Hostnames and Overlay Networking
+RabbitMQ uses the node's hostname for its data directory (`/var/lib/rabbitmq/mnesia/rabbit@<hostname>`). In Swarm, the `hostname: rmq-node<n>` setting in the YAML ensures that the *container* uses a stable name, regardless of which host it lands on. However, the hosts themselves must also be able to communicate using those same names via the overlay network.
+
+#### Load Balancing
+To distribute traffic to ports 5671 (AMQPS) and 15671 (Management UI), use a load balancer:
+- **AWS**: Use a Network Load Balancer (NLB).
+- **Physical**: Use `haproxy`, `nginx`, or a hardware load balancer.
+- **Tip**: For the Management UI (15671), enable **sticky sessions** if possible, as the web interface is stateful and uses cookies for session management.
