@@ -60,11 +60,11 @@ If any node joins later or restarts, it will automatically pull the current conf
 ## Cluster Restart after Halting
 
 > [!WARNING]
-> **Known Limitation**: If you stop the cluster using `./x-halt.sh` (without `--volumes`), the cluster **will not
+> **Known Limitation (at least inside a single node Docker Swarm**: If you stop the cluster using `./x-halt.sh` (without `--volumes`), the cluster **will not
 restart properly** on the next deployment. RabbitMQ stores cluster membership information in persistent volumes. When
 > you restart, each node will attempt to rejoin using stale cluster state, which can lead to nodes that refuse to start.
 > There might be a way to properly handle this, but it's not currently implemented as we've not found the correct
-> procedure and configuration.
+> procedure and configuration. This might not be a limitation at all in production environments with multiple hosts!
 >
 > **Solution**: Before redeploying a halted cluster, you must wipe the volumes using `./x-halt.sh --volumes` or
 `./x-teardown.sh`. This ensures a clean cluster formation on the next startup.
