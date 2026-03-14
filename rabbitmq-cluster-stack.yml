@@ -38,7 +38,7 @@ x-template:
       timeout: 10s
       retries: 5
       start_period: 120s
-    # restart: "unless-stopped" # Not supported in swarm
+    stop_grace_period: 2m
     logging:
       driver: json-file
       options:
@@ -51,7 +51,8 @@ x-template:
     environment:
       PROVISIONING_CONTAINER_PATH: /tmp/provisioning
       # Enable a more robust Erlang distribution for Docker with fixed ports
-      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-kernel inet_dist_listen_min 25672 -kernel inet_dist_listen_max 25672"
+      # net_ticktime 10: Ensures nodes detect each other's absence within ~15s (essential for halt/restart)
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-kernel inet_dist_listen_min 25672 -kernel inet_dist_listen_max 25672 -kernel net_ticktime 10"
     configs:
       - source: enabled_plugins.erl
         target: /etc/rabbitmq/enabled_plugins
@@ -101,6 +102,13 @@ services:
   rmq-node1:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node1
+    environment:
+      - SERVICE_NODE_NAME=rmq-node1
+    networks:
+      rmq-net:
+        aliases:
+          - rmq-cluster
+          - rmq-node1
     ports:
       - target: 5671
         published: 5671
@@ -119,6 +127,13 @@ services:
   rmq-node2:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node2
+    environment:
+      - SERVICE_NODE_NAME=rmq-node2
+    networks:
+      rmq-net:
+        aliases:
+          - rmq-cluster
+          - rmq-node2
     ports:
       - target: 5671
         published: 5672
@@ -137,6 +152,13 @@ services:
   rmq-node3:
     <<: *rabbitmq_cluster_base
     hostname: rmq-node3
+    environment:
+      - SERVICE_NODE_NAME=rmq-node3
+    networks:
+      rmq-net:
+        aliases:
+          - rmq-cluster
+          - rmq-node3
     ports:
       - target: 5671
         published: 5673

@@ -6,12 +6,9 @@
     provisioning_path: "/tmp/provisioning"
 
   tasks:
-    - name: Wait for all 3 cluster nodes to be online.
-      shell: rabbitmqctl cluster_status --formatter json | grep -o '"rabbit@rmq-node[1-3]"' | sort | uniq | wc -l
-      register: running_nodes_count
-      until: running_nodes_count.stdout | trim == "3"
-      retries: 30
-      delay: 10
+    - name: Wait for all 3 cluster nodes to be online and running.
+      shell: rabbitmqctl await_online_nodes 3 --timeout 600
+      register: await_nodes_result
       changed_when: false
 
     # Ensure the guest user is removed
@@ -24,8 +21,8 @@
       shell: rabbitmqctl enable_feature_flag all
       register: feature_flags_result
       until: feature_flags_result.rc == 0
-      retries: 5
-      delay: 5
+      retries: 10
+      delay: 10
       changed_when: "'already enabled' not in feature_flags_result.stdout"
 
     - name: Verify the 'rmqadmin' user exists and force update the password.

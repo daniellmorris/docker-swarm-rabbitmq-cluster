@@ -57,6 +57,18 @@ This stack includes an automated Ansible provisioning process to set up the clus
 
 If any node joins later or restarts, it will automatically pull the current configuration from the existing cluster members.
 
+## Cluster Restart after Halting
+
+> [!WARNING]
+> **Known Limitation**: If you stop the cluster using `./x-halt.sh` (without `--volumes`), the cluster **will not
+restart properly** on the next deployment. RabbitMQ stores cluster membership information in persistent volumes. When
+> you restart, each node will attempt to rejoin using stale cluster state, which can lead to nodes that refuse to start.
+> There might be a way to properly handle this, but it's not currently implemented as we've not found the correct
+> procedure and configuration.
+>
+> **Solution**: Before redeploying a halted cluster, you must wipe the volumes using `./x-halt.sh --volumes` or
+`./x-teardown.sh`. This ensures a clean cluster formation on the next startup.
+
 ## Implementation Details
 
 The solution combines several tools and techniques:
@@ -140,7 +152,7 @@ Open the Management UI for any node in your browser:
 *Note: The UI uses self-signed certificates generated during bootstrap.*
 
 ### 5. Stop and Teardown
-- To stop the stack (preserving volumes and secrets): `./x-halt.sh`
+- To stop the stack (preserving volumes and secrets): `./x-halt.sh` (See [Cluster Restart after Halting](#cluster-restart-after-halting) for more details.)
 - To stop and **wipe all volumes**: `./x-halt.sh --volumes`
 - To completely remove the stack, secrets, and image: `./x-teardown.sh`
 

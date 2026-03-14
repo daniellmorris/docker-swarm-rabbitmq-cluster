@@ -18,7 +18,7 @@
 # --- 1. Environment Setup ---
 
 # Get current hostname (short name)
-HOSTNAME_SHORT=$(hostname -s)
+HOSTNAME_SHORT=${SERVICE_NODE_NAME:-$(hostname -s)}
 # Default node name to short name for simpler Swarm resolution
 export RABBITMQ_NODENAME="rabbit@${HOSTNAME_SHORT}"
 
@@ -33,9 +33,14 @@ IP_ADDR=$(hostname -i | awk '{print $1}')
 IP_COMMA=$(echo "$IP_ADDR" | tr '.' ',')
 
 echo "Creating Erlang resolver configuration at $ERL_INETRC_PATH..."
+
+# Start with basics and disable cache to ensure fresh Swarm IPs are always sought.
+# We ONLY include the local host in the file. Peer resolution is handled by DNS.
+# This prevents stale IPs from previous Swarm deployments being 'stuck' in erl_inetrc.
 cat <<EOF > "$ERL_INETRC_PATH"
 {host, {127,0,0,1}, ["localhost"]}.
 {host, {$IP_COMMA}, ["$HOSTNAME_SHORT"]}.
+{cache_size, 0}.
 {lookup, [file, dns]}.
 EOF
 
@@ -53,7 +58,7 @@ run_ansible() {
   
   if [ $? -ne 0 ]; then
     echo "Ansible Provisioning Failed!!"
-    [ -f "$RABBITMQ_PID_FILE" ] && kill -SIGTERM $(cat "$RABBITMQ_PID_FILE")
+    [ -f "$RABBITMQ_PID_FILE" ] && kill -15 $(cat "$RABBITMQ_PID_FILE")
   else
     echo "*** Log in the Management UI at https://localhost:15671 ***"
   fi
@@ -62,7 +67,9 @@ run_ansible() {
 # Background subshell inherits the exported environment variables
 (
   echo "Waiting for RabbitMQ node '$RABBITMQ_NODENAME' to be ready (PID file: $RABBITMQ_PID_FILE)..."
-  rabbitmqctl wait --timeout 300 "$RABBITMQ_PID_FILE"
+  # Increased timeout from 300 to 600 seconds to ensure node-1 provisioning doesn't
+  # fail prematurely if nodes are performing Mnesia recovery/sync.
+  rabbitmqctl wait --timeout 600 "$RABBITMQ_PID_FILE"
   
   case "$HOSTNAME_SHORT" in
     rmq-node1)
