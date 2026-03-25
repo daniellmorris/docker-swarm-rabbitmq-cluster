@@ -6,9 +6,8 @@
 #   Custom entrypoint script for the RabbitMQ cluster container.
 #   Performs the following actions:
 #   1. Sets up the Erlang cookie from the Docker secret.
-#   2. Sets up Erlang networking resolution via erl_inetrc to ensure binding to overlay IP.
-#   3. Triggers Ansible provisioning on 'rmq-node1' for automated configuration.
-#   4. Starts the RabbitMQ server.
+#   2. Triggers Ansible provisioning on 'rmq-node1' for automated configuration.
+#   3. Starts the RabbitMQ server.
 #
 # Author: eric@issfl.com
 # Date: 2026-03-13
@@ -22,34 +21,18 @@ HOSTNAME_SHORT=${SERVICE_NODE_NAME:-$(hostname -s)}
 # Default node name to short name for simpler Swarm resolution
 export RABBITMQ_NODENAME="rabbit@${HOSTNAME_SHORT}"
 
-# Erlang resolution configuration
-ERL_INETRC_PATH="/var/lib/rabbitmq/erl_inetrc"
-export ERL_INETRC="$ERL_INETRC_PATH"
+# --- 2. Cookie and Permissions ---
 
-# Get current container IP for the overlay network
-# This is critical to force Erlang distribution to bind to the reachable IP
-# instead of 127.0.0.1 which is often mapped to the hostname in /etc/hosts.
-IP_ADDR=$(hostname -i | awk '{print $1}')
-IP_COMMA=$(echo "$IP_ADDR" | tr '.' ',')
-
-echo "Creating Erlang resolver configuration at $ERL_INETRC_PATH..."
-
-# Start with basics and disable cache to ensure fresh Swarm IPs are always sought.
-# We ONLY include the local host in the file. Peer resolution is handled by DNS.
-# This prevents stale IPs from previous Swarm deployments being 'stuck' in erl_inetrc.
-cat <<EOF > "$ERL_INETRC_PATH"
-{host, {127,0,0,1}, ["localhost"]}.
-{host, {$IP_COMMA}, ["$HOSTNAME_SHORT"]}.
-{cache_size, 0}.
-{lookup, [file, dns]}.
-EOF
-
-# Ensure the file is readable by the rabbitmq user if we are root
-if [ "$(id -u)" = "0" ]; then
-    chown rabbitmq:rabbitmq "$ERL_INETRC_PATH"
+if [ -f /tmp/secrets/rabbitmq_erlang_cookie ]; then
+    echo "Applying Erlang cookie from secrets..."
+    cp /tmp/secrets/rabbitmq_erlang_cookie /var/lib/rabbitmq/.erlang.cookie
+    chmod 600 /var/lib/rabbitmq/.erlang.cookie
+    if [ "$(id -u)" = "0" ]; then
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+    fi
 fi
 
-# --- 2. Provisioning Logic ---
+# --- 3. Provisioning Logic ---
 
 run_ansible() {
   echo "Starting Ansible provisioning on node 1..."
@@ -81,17 +64,6 @@ run_ansible() {
         ;;
   esac
 ) &
-
-# --- 3. Cookie and Permissions ---
-
-if [ -f /tmp/secrets/rabbitmq_erlang_cookie ]; then
-    echo "Applying Erlang cookie from secrets..."
-    cp /tmp/secrets/rabbitmq_erlang_cookie /var/lib/rabbitmq/.erlang.cookie
-    chmod 600 /var/lib/rabbitmq/.erlang.cookie
-    if [ "$(id -u)" = "0" ]; then
-        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
-    fi
-fi
 
 # --- 4. Start Server ---
 
